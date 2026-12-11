@@ -1,0 +1,270 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeShow } from '../test/fixtures'
+import { fetchTopShows, normalizeShow, selectTopRated } from './tvmaze'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+function spyWarn() {
+  return vi.spyOn(console, 'warn').mockImplementation(() => {})
+}
+
+describe('selectTopRated', () => {
+  it('drops shows without rating', () => {
+    const result = selectTopRated([makeShow(1, null), makeShow(2, 7)], 20)
+    expect(result.map((s) => s.id)).toEqual([2])
+  })
+
+  it('sorts by rating, highest first', () => {
+    const result = selectTopRated([makeShow(1, 6), makeShow(2, 9), makeShow(3, 7.5)], 20)
+    expect(result.map((s) => s.id)).toEqual([2, 3, 1])
+  })
+
+  it('returns at most the limit', () => {
+    const shows = Array.from({ length: 30 }, (_, i) => makeShow(i + 1, i % 10))
+    expect(selectTopRated(shows, 20)).toHaveLength(20)
+  })
+})
+
+describe('normalizeShow', () => {
+  it('keeps a valid show unchanged and does not warn', () => {
+    const warn = spyWarn()
+    const show = {
+      ...makeShow(1, 8),
+      image: { medium: 'https://example.test/m.jpg', original: 'https://example.test/o.jpg' },
+    }
+    expect(normalizeShow(show)).toEqual(show)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('keeps only the checked fields and drops other raw fields', () => {
+    const raw = {
+      ...makeShow(1, 8),
+      summary: '<p>Long text</p>',
+      _embedded: { cast: [] },
+      rating: { average: 8, extra: 1 },
+    }
+    const result = normalizeShow(raw)
+    expect(Object.keys(result ?? {}).sort()).toEqual(
+      ['genres', 'id', 'image', 'name', 'premiered', 'rating', 'url'].sort(),
+    )
+    expect(result?.rating).toEqual({ average: 8 })
+  })
+
+  it('keeps a null premiered and a null image without a warning', () => {
+    const warn = spyWarn()
+    const show = { ...makeShow(1, 8), premiered: null, image: null }
+    expect(normalizeShow(show)).toEqual(show)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['id is a string', { id: '1' }, 'id'],
+    ['id is NaN', { id: Number.NaN }, 'id'],
+    ['name is missing', { name: undefined }, 'name'],
+    ['name is empty', { name: '  ' }, 'name'],
+    ['name is an object', { name: { text: 'x' } }, 'name'],
+    ['url is missing', { url: undefined }, 'url'],
+    ['url is not http(s)', { url: 'javascript:alert(1)' }, 'url'],
+  ])('skips the show and warns when %s', (_case, override, field) => {
+    const warn = spyWarn()
+    expect(normalizeShow({ ...makeShow(1, 8), ...override })).toBeNull()
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`skipped show with invalid ${field}`),
+      expect.anything(),
+    )
+  })
+
+  it('lists every invalid required field in one warning', () => {
+    const warn = spyWarn()
+    expect(normalizeShow({ id: null, name: 5, url: null })).toBeNull()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0][0]).toContain('invalid id, name, url')
+  })
+
+  it.each([null, 'text', 42])('skips a non-object item (%s) and warns', (item) => {
+    const warn = spyWarn()
+    expect(normalizeShow(item)).toBeNull()
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a null rating without a warning', () => {
+    const warn = spyWarn()
+    expect(normalizeShow(makeShow(1, null))).toMatchObject({ rating: { average: null } })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['average is non-numeric text', { rating: { average: 'abc' } }],
+    ['average is empty text', { rating: { average: ' ' } }],
+    ['average uses a decimal comma', { rating: { average: '8,5' } }],
+    ['average is Infinity', { rating: { average: Number.POSITIVE_INFINITY } }],
+    ['average is above 10', { rating: { average: 42 } }],
+    ['average is below 0', { rating: { average: -1 } }],
+    ['average is hex text', { rating: { average: '0x10' } }],
+    ['average is exponent text', { rating: { average: '1e2' } }],
+    ['average is in-range hex text', { rating: { average: '0x5' } }],
+    ['average is in-range exponent text', { rating: { average: '5e0' } }],
+    ['average is text above 10', { rating: { average: '42' } }],
+    ['average is "Infinity" text', { rating: { average: 'Infinity' } }],
+    ['average is missing', { rating: {} }],
+    ['rating is null', { rating: null }],
+    ['rating is missing', { rating: undefined }],
+  ])('sets the rating to null and warns when %s', (_case, override) => {
+    const warn = spyWarn()
+    expect(normalizeShow({ ...makeShow(4, 8), ...override })).toMatchObject({
+      rating: { average: null },
+    })
+    expect(warn).toHaveBeenCalledWith('TVmaze: show 4 has invalid rating; used defaults')
+  })
+
+  it.each([0, 10, 7.3])('keeps a numeric rating %s in the 0..10 range', (rating) => {
+    const warn = spyWarn()
+    expect(normalizeShow(makeShow(1, rating))).toMatchObject({ rating: { average: rating } })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['8.5', 8.5],
+    [' 9 ', 9],
+    ['10', 10],
+  ])('converts a numeric text rating %j to a number and warns', (text, number) => {
+    const warn = spyWarn()
+    expect(normalizeShow({ ...makeShow(4, 8), rating: { average: text } })).toMatchObject({
+      rating: { average: number },
+    })
+    expect(warn).toHaveBeenCalledWith(
+      `TVmaze: show 4 has a text rating "${text}"; converted to a number`,
+    )
+  })
+
+  it('corrects genres, premiered and image and names them in a warning', () => {
+    const warn = spyWarn()
+    const result = normalizeShow({
+      ...makeShow(7, 8),
+      genres: ['Drama', 3],
+      premiered: 2010,
+      image: { medium: null },
+    })
+    expect(result).toMatchObject({ id: 7, genres: ['Drama'], premiered: null, image: null })
+    expect(warn).toHaveBeenCalledWith(
+      'TVmaze: show 7 has invalid genres, premiered, image; used defaults',
+    )
+  })
+
+  it('accepts an http(s) url in any letter case', () => {
+    const warn = spyWarn()
+    const show = { ...makeShow(1, 8), url: 'HTTPS://www.tvmaze.com/shows/1' }
+    expect(normalizeShow(show)).toMatchObject({ url: 'HTTPS://www.tvmaze.com/shows/1' })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'poster.jpg', '/images/p.jpg', 'javascript:alert(1)'])(
+    'drops a poster with a non-http(s) medium url %j and warns',
+    (medium) => {
+      const warn = spyWarn()
+      const show = { ...makeShow(5, 8), image: { medium, original: medium } }
+      expect(normalizeShow(show)).toMatchObject({ image: null })
+      expect(warn).toHaveBeenCalledWith('TVmaze: show 5 has invalid image; used defaults')
+    },
+  )
+
+  it.each(['unknown', '', '20-10-05', 'TBA 2025'])(
+    'drops a premiered value %j that does not start with a 4-digit year and warns',
+    (premiered) => {
+      const warn = spyWarn()
+      expect(normalizeShow({ ...makeShow(6, 8), premiered })).toMatchObject({ premiered: null })
+      expect(warn).toHaveBeenCalledWith('TVmaze: show 6 has invalid premiered; used defaults')
+    },
+  )
+
+  it.each(['2010-05-01', '1999'])('keeps a premiered value %j that starts with a year', (premiered) => {
+    const warn = spyWarn()
+    expect(normalizeShow({ ...makeShow(6, 8), premiered })).toMatchObject({ premiered })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('uses medium as original when original is not an http(s) url, and warns', () => {
+    const warn = spyWarn()
+    const medium = 'https://example.test/m.jpg'
+    const show = { ...makeShow(8, 8), image: { medium, original: null } }
+    expect(normalizeShow(show)).toMatchObject({ image: { medium, original: medium } })
+    expect(warn).toHaveBeenCalledWith('TVmaze: show 8 has invalid image.original; used defaults')
+  })
+
+  it('keeps only medium and original in the image object', () => {
+    const image = {
+      medium: 'https://example.test/m.jpg',
+      original: 'https://example.test/o.jpg',
+      extra: 'x',
+    }
+    const result = normalizeShow({ ...makeShow(9, 8), image })
+    expect(result?.image).toEqual({ medium: image.medium, original: image.original })
+  })
+})
+
+describe('fetchTopShows', () => {
+  // A fetch that never answers, but rejects with the signal's reason on abort, like real fetch.
+  function stalledFetch() {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal
+          if (signal?.aborted) reject(signal.reason)
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('rejects with a TimeoutError when the server does not answer in time', async () => {
+    stalledFetch()
+    await expect(fetchTopShows(undefined, 20)).rejects.toMatchObject({ name: 'TimeoutError' })
+  })
+
+  it('still rejects with an AbortError when the caller aborts first', async () => {
+    stalledFetch()
+    const controller = new AbortController()
+    const result = fetchTopShows(controller.signal, 10_000)
+    controller.abort()
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('works in browsers without AbortSignal.any and AbortSignal.timeout', async () => {
+    vi.stubGlobal('AbortSignal', Object.assign(Object.create(AbortSignal), { any: undefined, timeout: undefined }))
+    const shows = [makeShow(1, 9), makeShow(2, 8)]
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json(shows))))
+    await expect(fetchTopShows()).resolves.toHaveLength(2)
+
+    stalledFetch()
+    await expect(fetchTopShows(undefined, 20)).rejects.toMatchObject({ name: 'TimeoutError' })
+  })
+
+  it('aborts at once when the caller signal is already aborted', async () => {
+    stalledFetch()
+    const controller = new AbortController()
+    controller.abort()
+    await expect(fetchTopShows(controller.signal, 10_000)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+  })
+
+  it('clears the timer and the abort listener after the request ends', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json([makeShow(1, 9)]))))
+      const controller = new AbortController()
+      const removeListener = vi.spyOn(controller.signal, 'removeEventListener')
+      await fetchTopShows(controller.signal, 10_000)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
