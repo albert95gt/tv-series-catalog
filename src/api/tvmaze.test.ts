@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeShow } from '../test/fixtures'
-import { fetchTopShows, normalizeShow, selectTopRated } from './tvmaze'
+import { SEARCH_URL, fetchTopShows, normalizeShow, searchShows, selectTopRated } from './tvmaze'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -266,5 +266,117 @@ describe('fetchTopShows', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('searchShows', () => {
+  function mockFetch(response: Response) {
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(response))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('trims and encodes the query in the URL', async () => {
+    const fetchMock = mockFetch(Response.json([]))
+    await searchShows('  Breaking Bad & Co ')
+    expect(fetchMock.mock.calls[0][0]).toBe(`${SEARCH_URL}?q=Breaking%20Bad%20%26%20Co`)
+  })
+
+  it('unwraps the show of each result and keeps the API order, unrated shows included', async () => {
+    mockFetch(
+      Response.json([
+        { score: 0.9, show: makeShow(3, 6) },
+        { score: 0.8, show: makeShow(1, null) },
+        { score: 0.7, show: makeShow(2, 9) },
+      ]),
+    )
+    const result = await searchShows('show')
+    expect(result.map((s) => s.id)).toEqual([3, 1, 2])
+    expect(result[1].rating.average).toBeNull()
+  })
+
+  it('skips bad results and warns', async () => {
+    const warn = spyWarn()
+    mockFetch(Response.json([null, { score: 1, show: null }, { score: 1, show: makeShow(5, 7) }]))
+    const result = await searchShows('show')
+    expect(result.map((s) => s.id)).toEqual([5])
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects when the API returns non-array JSON', async () => {
+    mockFetch(Response.json({ error: 'unexpected' }))
+    await expect(searchShows('show')).rejects.toThrow(
+      'TVmaze returned unexpected data: expected an array of search results',
+    )
+  })
+
+  it('rejects when the API returns HTTP 500', async () => {
+    mockFetch(new Response('error', { status: 500 }))
+    await expect(searchShows('show')).rejects.toThrow('TVmaze request failed: HTTP 500')
+  })
+
+  describe('when the API answers HTTP 429 (rate limit)', () => {
+    // Answers with the given statuses in turn; the last one repeats.
+    function mockStatuses(...statuses: number[]) {
+      let call = 0
+      const fetchMock = vi.fn((_url: string, _init?: RequestInit) => {
+        const status = statuses[Math.min(call, statuses.length - 1)]
+        call += 1
+        return Promise.resolve(
+          status === 200
+            ? Response.json([{ score: 1, show: makeShow(1, 8) }])
+            : new Response('error', { status }),
+        )
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('waits, repeats the request and returns the shows', async () => {
+      const fetchMock = mockStatuses(429, 200)
+      const result = searchShows('show')
+      await vi.advanceTimersByTimeAsync(2_900)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(200)
+      expect((await result).map((s) => s.id)).toEqual([1])
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('rejects after two repeats', async () => {
+      const fetchMock = mockStatuses(429)
+      const expectation = expect(searchShows('show')).rejects.toThrow(
+        'TVmaze request failed: HTTP 429',
+      )
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expectation
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('stops waiting and sends no more requests when the caller aborts', async () => {
+      const fetchMock = mockStatuses(429)
+      const controller = new AbortController()
+      const expectation = expect(searchShows('show', controller.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      await vi.advanceTimersByTimeAsync(1_000)
+      controller.abort()
+      await expectation
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
   })
 })

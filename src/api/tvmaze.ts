@@ -1,8 +1,13 @@
 // TVmaze public API: https://www.tvmaze.com/api (no key, CORS enabled, CC BY-SA 4.0).
 export const SHOWS_URL = 'https://api.tvmaze.com/shows?page=0'
+export const SEARCH_URL = 'https://api.tvmaze.com/search/shows'
 export const TOP_SHOWS_LIMIT = 20
 // Without a limit a stalled connection would keep the loading indicator forever.
 export const FETCH_TIMEOUT_MS = 15_000
+// TVmaze allows at least 20 calls per 10 seconds per IP address. On HTTP 429 its
+// docs say to repeat the request after a small pause.
+const RATE_LIMIT_PAUSE_MS = 3_000
+const RATE_LIMIT_RETRIES = 2
 
 export interface Show {
   id: number
@@ -128,15 +133,33 @@ function isShow(value: Show | null): value is Show {
   return value !== null
 }
 
-export async function fetchTopShows(
-  signal?: AbortSignal,
-  timeoutMs: number = FETCH_TIMEOUT_MS,
-): Promise<RatedShow[]> {
-  // One controller is aborted by the caller's signal or by the timeout.
-  // AbortSignal.any() would be shorter, but it needs Chrome 116 / Safari 17.4,
-  // newer than Vite's default build target (Chrome 111, Safari 16.4).
-  // The timeout also covers reading the body. On timeout fetch rejects with a
-  // TimeoutError, which the caller shows as a load error.
+// Resolves after the delay, or rejects with the signal's reason as soon as it aborts.
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+// Fetches a JSON array. One controller is aborted by the caller's signal or by the timeout.
+// AbortSignal.any() would be shorter, but it needs Chrome 116 / Safari 17.4,
+// newer than Vite's default build target (Chrome 111, Safari 16.4).
+// The timeout also covers reading the body and the pauses after HTTP 429.
+// On timeout it rejects with a TimeoutError, which the caller shows as a load error.
+async function fetchJsonArray(
+  url: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  what: string,
+): Promise<unknown[]> {
   const controller = new AbortController()
   const abortFromCaller = () => controller.abort(signal?.reason)
   if (signal?.aborted) abortFromCaller()
@@ -146,17 +169,48 @@ export async function fetchTopShows(
   }, timeoutMs)
 
   try {
-    const response = await fetch(SHOWS_URL, { signal: controller.signal })
+    let response = await fetch(url, { signal: controller.signal })
+    for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry += 1) {
+      await wait(RATE_LIMIT_PAUSE_MS, controller.signal)
+      response = await fetch(url, { signal: controller.signal })
+    }
     if (!response.ok) {
       throw new Error(`TVmaze request failed: HTTP ${response.status}`)
     }
     const data: unknown = await response.json()
     if (!Array.isArray(data)) {
-      throw new Error('TVmaze returned unexpected data: expected an array of shows')
+      throw new Error(`TVmaze returned unexpected data: expected an array of ${what}`)
     }
-    return selectTopRated(data.map(normalizeShow).filter(isShow), TOP_SHOWS_LIMIT)
+    return data
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', abortFromCaller)
   }
+}
+
+export async function fetchTopShows(
+  signal?: AbortSignal,
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+): Promise<RatedShow[]> {
+  const data = await fetchJsonArray(SHOWS_URL, signal, timeoutMs, 'shows')
+  return selectTopRated(data.map(normalizeShow).filter(isShow), TOP_SHOWS_LIMIT)
+}
+
+// Each search result is { score, show }. TVmaze sorts by relevance; the order is kept.
+function normalizeSearchResult(item: unknown): Show | null {
+  if (!isRecord(item)) {
+    console.warn('TVmaze: skipped search result that is not an object:', item)
+    return null
+  }
+  return normalizeShow(item.show)
+}
+
+export async function searchShows(
+  query: string,
+  signal?: AbortSignal,
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+): Promise<Show[]> {
+  const url = `${SEARCH_URL}?q=${encodeURIComponent(query.trim())}`
+  const data = await fetchJsonArray(url, signal, timeoutMs, 'search results')
+  return data.map(normalizeSearchResult).filter(isShow)
 }

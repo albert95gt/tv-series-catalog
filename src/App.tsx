@@ -1,16 +1,33 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EmptyState } from './components/EmptyState'
 import { ErrorMessage } from './components/ErrorMessage'
 import { LoadingIndicator } from './components/LoadingIndicator'
 import { ShowCard } from './components/ShowCard'
+import { useShowSearch } from './hooks/useShowSearch'
 import { useTopShows } from './hooks/useTopShows'
 
 export default function App() {
-  const state = useTopShows()
+  const [query, setQuery] = useState('')
+  const topShows = useTopShows()
+  const { search, retry } = useShowSearch(query)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  // An empty search field shows the top shows, already in memory: no new request.
+  const state = search.status === 'idle' ? topShows : search
+
+  function retrySearch() {
+    retry()
+    // The retry button disappears while loading; keep the keyboard focus on the page.
+    searchInputRef.current?.focus()
+  }
 
   let announcement = ''
   if (state.status === 'loading') announcement = 'Завантаження серіалів…'
   if (state.status === 'success' && state.shows.length === 0) announcement = 'Серіалів не знайдено.'
+  // Search results change on every query, so their arrival is announced.
+  // The top list on page load stays silent (Feature 1 decision).
+  if (search.status === 'success' && search.shows.length > 0) {
+    announcement = `Знайдено серіалів: ${search.shows.length}`
+  }
 
   // Screen readers often skip a live region that appears together with its text.
   // React renders the region empty; the effect writes the text after it is in the DOM.
@@ -24,10 +41,32 @@ export default function App() {
       <main className="mx-auto max-w-7xl px-4 py-8">
         <h1 className="mb-6 text-3xl font-bold text-slate-900">Каталог серіалів</h1>
 
+        <div className="mb-6">
+          <label htmlFor="show-search" className="sr-only">
+            Пошук серіалу за назвою
+          </label>
+          <input
+            ref={searchInputRef}
+            id="show-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Назва серіалу"
+            autoComplete="off"
+            className="w-full max-w-md rounded-lg bg-white px-3 py-2 text-slate-900 shadow-sm ring-1 ring-slate-200 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+          />
+        </div>
+
         <p ref={liveRegionRef} role="status" className="sr-only" />
 
         {state.status === 'loading' && <LoadingIndicator />}
-        {state.status === 'error' && <ErrorMessage />}
+        {state.status === 'error' &&
+          (search.status === 'error' ? (
+            // A reload would lose the query, so the search error does not advise it.
+            <ErrorMessage message="Не вдалося виконати пошук." onRetry={retrySearch} />
+          ) : (
+            <ErrorMessage />
+          ))}
         {state.status === 'success' && state.shows.length === 0 && <EmptyState />}
         {state.status === 'success' && state.shows.length > 0 && (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

@@ -1,4 +1,4 @@
-import type { RatedShow } from '../api/tvmaze'
+import type { Show } from '../api/tvmaze'
 
 const ratingFormat = new Intl.NumberFormat('uk-UA', {
   minimumFractionDigits: 1,
@@ -10,7 +10,7 @@ function formatRating(rating: number): string {
 }
 
 interface ShowCardProps {
-  show: RatedShow
+  show: Show
 }
 
 export function ShowCard({ show }: ShowCardProps) {
@@ -40,9 +40,15 @@ export function ShowCard({ show }: ShowCardProps) {
         <div className="flex flex-1 flex-col gap-1 p-3">
           <h2 className="font-semibold leading-snug text-slate-900">{show.name}</h2>
           <p className="text-sm text-slate-600">
-            <span className="sr-only">Рейтинг </span>
-            <span aria-hidden="true">★ </span>
-            {formatRating(show.rating.average)}
+            {show.rating.average === null ? (
+              'Немає рейтингу'
+            ) : (
+              <>
+                <span className="sr-only">Рейтинг </span>
+                <span aria-hidden="true">★ </span>
+                {formatRating(show.rating.average)}
+              </>
+            )}
             {year && <span> · {year}</span>}
           </p>
           {show.genres.length > 0 && (

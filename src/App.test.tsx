@@ -1,8 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { SEARCH_URL, SHOWS_URL } from './api/tvmaze'
+import { SEARCH_DEBOUNCE_MS } from './hooks/useShowSearch'
 import { makeShow } from './test/fixtures'
 
 function mockFetch(impl: (url: string, init?: RequestInit) => Promise<Response>) {
@@ -200,4 +202,218 @@ describe('App', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(20)
     expect(consoleError).not.toHaveBeenCalled()
   })
+})
+
+describe('App search', () => {
+  const topShows = Array.from({ length: 25 }, (_, i) => makeShow(i + 1, 5 + i / 10))
+
+  // Answers the top shows request and each search request by its query.
+  function mockApi(search: (query: string) => Promise<Response>) {
+    return mockFetch((url) => {
+      if (url === SHOWS_URL) return Promise.resolve(Response.json(topShows))
+      if (url.startsWith(`${SEARCH_URL}?q=`)) {
+        return search(decodeURIComponent(url.slice(SEARCH_URL.length + 3)))
+      }
+      return Promise.reject(new Error(`Unexpected URL ${url}`))
+    })
+  }
+
+  function typeQuery(text: string) {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Пошук серіалу за назвою' }), {
+      target: { value: text },
+    })
+  }
+
+  function cardNames() {
+    return screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+  }
+
+  it('shows the search results in API order instead of the top shows', async () => {
+    const breakingBad = { ...makeShow(169, 9.2), name: 'Breaking Bad' }
+    const other = { ...makeShow(500, null), name: 'Breaking Bad: Original Minisodes' }
+    mockApi((query) =>
+      Promise.resolve(
+        Response.json(
+          query === 'Breaking Bad'
+            ? [
+                { score: 0.9, show: breakingBad },
+                { score: 0.5, show: other },
+              ]
+            : [],
+        ),
+      ),
+    )
+    render(<App />)
+    expect(await screen.findAllByRole('listitem')).toHaveLength(20)
+
+    typeQuery('Breaking Bad')
+    await waitFor(() =>
+      expect(cardNames()).toEqual(['Breaking Bad', 'Breaking Bad: Original Minisodes']),
+    )
+    const cards = screen.getAllByRole('listitem')
+    expect(cards[0]).toHaveTextContent('★ 9,2')
+    expect(cards[1]).toHaveTextContent('Немає рейтингу')
+  })
+
+  it('shows the empty message when nothing is found', async () => {
+    mockApi(() => Promise.resolve(Response.json([])))
+    render(<App />)
+    await screen.findAllByRole('listitem')
+
+    typeQuery('zzzxq12345')
+    expect(
+      await screen.findByText('Серіалів не знайдено.', { selector: 'main > p:not([role])' }),
+    ).toBeVisible()
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('shows the top 20 again without a new request when the field is cleared', async () => {
+    const fetchMock = mockApi(() => Promise.resolve(Response.json([])))
+    render(<App />)
+    await screen.findAllByRole('listitem')
+    const topNames = cardNames()
+
+    typeQuery('zzzxq12345')
+    await screen.findByText('Серіалів не знайдено.', { selector: 'main > p:not([role])' })
+
+    typeQuery('')
+    expect(screen.getAllByRole('listitem')).toHaveLength(20)
+    expect(cardNames()).toEqual(topNames)
+    const topRequests = fetchMock.mock.calls.filter(([url]) => url === SHOWS_URL)
+    expect(topRequests).toHaveLength(1)
+  })
+
+  it('does not send a request for a query of only spaces', async () => {
+    const fetchMock = mockApi(() => Promise.resolve(Response.json([])))
+    render(<App />)
+    await screen.findAllByRole('listitem')
+
+    // Fake timers: the debounce delay passes for sure, without a real wait.
+    vi.useFakeTimers()
+    try {
+      typeQuery('   ')
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(screen.getAllByRole('listitem')).toHaveLength(20)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('sends one request for fast typing and shows only the last query results', async () => {
+    const fetchMock = mockApi((query) =>
+      Promise.resolve(Response.json([{ score: 1, show: { ...makeShow(1, 8), name: query } }])),
+    )
+    render(<App />)
+    await screen.findAllByRole('listitem')
+
+    typeQuery('Br')
+    typeQuery('Bre')
+    typeQuery('Breaking')
+    await waitFor(() => expect(cardNames()).toEqual(['Breaking']))
+    const searchRequests = fetchMock.mock.calls.filter(([url]) => url.startsWith(SEARCH_URL))
+    expect(searchRequests).toHaveLength(1)
+  })
+
+  it('shows an error message and logs the cause when the search fails', async () => {
+    const consoleError = silenceConsoleError()
+    const cause = new TypeError('Failed to fetch')
+    mockApi(() => Promise.reject(cause))
+    render(<App />)
+    await screen.findAllByRole('listitem')
+
+    typeQuery('Breaking Bad')
+    const alert = await screen.findByRole('alert')
+    // The search error does not advise a reload: a reload would lose the query.
+    expect(alert).toHaveTextContent('Не вдалося виконати пошук.')
+    expect(alert).not.toHaveTextContent('оновити сторінку')
+    expect(consoleError).toHaveBeenCalledWith('Failed to search TV shows:', cause)
+  })
+
+  it('shows loading, not the old error, when the user returns to a failed query', async () => {
+    silenceConsoleError()
+    let breakingCalls = 0
+    mockApi((query) => {
+      if (query !== 'Breaking') return Promise.resolve(Response.json([]))
+      breakingCalls += 1
+      // The first request fails; the repeated one stays pending.
+      return breakingCalls === 1
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : new Promise<Response>(() => {})
+    })
+    render(<App />)
+    await screen.findAllByRole('listitem')
+
+    typeQuery('Breaking')
+    await screen.findByRole('alert')
+
+    typeQuery('Breakin')
+    typeQuery('Breaking')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Завантаження серіалів…', { selector: '[aria-hidden] span' })).toBeVisible()
+  })
+
+  it('announces the number of found shows to screen readers', async () => {
+    mockApi(() =>
+      Promise.resolve(
+        Response.json([
+          { score: 1, show: makeShow(1, 8) },
+          { score: 0.5, show: makeShow(2, null) },
+        ]),
+      ),
+    )
+    render(<App />)
+    await screen.findAllByRole('listitem')
+    // The top list on page load is not announced (Feature 1 decision).
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement())
+
+    typeQuery('Show')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Знайдено серіалів: 2'))
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('repeats a failed search with the same query when the retry button is pressed', async () => {
+    silenceConsoleError()
+    const queries: string[] = []
+    mockApi((query) => {
+      queries.push(query)
+      return queries.length === 1
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve(Response.json([{ score: 1, show: { ...makeShow(1, 8), name: query } }]))
+    })
+    render(<App />)
+    await screen.findAllByRole('listitem')
+
+    typeQuery('Breaking Bad')
+    fireEvent.click(await screen.findByRole('button', { name: 'Спробувати ще раз' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Завантаження серіалів…', { selector: '[aria-hidden] span' })).toBeVisible()
+    // The button is gone, so the focus moves to the field instead of getting lost.
+    expect(screen.getByRole('searchbox')).toHaveFocus()
+
+    await waitFor(() => expect(cardNames()).toEqual(['Breaking Bad']))
+    expect(queries).toEqual(['Breaking Bad', 'Breaking Bad'])
+  })
+
+  it.each([310, 400, 510])(
+    'sends at most 20 searches in 10 seconds when the query changes every %i ms',
+    async (pauseMs) => {
+      // TVmaze allows at least 20 calls per 10 seconds per IP address.
+      const search = vi.fn(() => new Promise<Response>(() => {}))
+      mockApi(search)
+      render(<App />)
+      await screen.findAllByRole('listitem')
+
+      vi.useFakeTimers()
+      try {
+        for (let elapsed = 0, i = 0; elapsed + pauseMs <= 10_000; elapsed += pauseMs, i += 1) {
+          typeQuery(`query ${i}`)
+          vi.advanceTimersByTime(pauseMs)
+        }
+        expect(search.mock.calls.length).toBeLessThanOrEqual(20)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 })
