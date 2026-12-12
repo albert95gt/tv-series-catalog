@@ -413,3 +413,167 @@ No commit until the user asks for it.
 - До виправлення рев'ю 1 відкрив сторінку в окремому headless Chrome з імітацією forced colors і перемкнув повзунок скриптом — побачив лише напис «Темна тема», без повзунка.
 - Після виправлення повторив те саме — побачив рамку й кружечок: ліворуч, коли вимкнено, і праворуч, коли ввімкнено.
 - Після виправлення зробив знімки повзунка без імітації forced colors в обох темах — вони побайтно збігаються зі знімками до виправлення.
+
+## Feature 4
+
+### Prompt
+
+Додай модальне вікно з детальною інформацією про серіал, яке відкривається після натискання на картку.
+У модальному вікні покажи постер, назву серіалу, рейтинг, жанри, дату прем’єри, статус серіалу, короткий опис та посилання на TVmaze.
+Використовуй наявний компонент src/components/ShowCard.tsx та стилізуй модальне вікно за допомогою Tailwind CSS відповідно до вибраної світлої або темної теми.
+Готово, коли після натискання на картку відкривається модальне вікно з інформацією про вибраний серіал. Вікно закривається кнопкою закриття, клавішею Esc і натисканням поза його межами. Якщо певні дані відсутні, відповідні поля не відображаються. У модальному вікні немає undefined, null і порожніх полів.
+Для перевірки натисни на картку серіалу «Breaking Bad» і перевір відображення його даних. Окремо перевір усі три способи закриття вікна. Перевір також відкриття іншого серіалу, відображення інформації з відсутніми даними та вигляд модального вікна у світлій і темній темах.
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло. Після затвердження плану спершу створи в NOTES.md розділ «Feature 4» з підрозділами Prompt, Plan changes і Plan. У Prompt встав цей промпт без змін. У Plan changes перелічи українською, що я просив змінити в плані, або напиши None. У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Plan: Show details modal (Feature 4)
+
+##### Context
+
+A click on a show card now opens TVmaze in a new tab. The user wants the click to open a modal window in the catalog instead. The window shows the poster, name, rating, genres, premiere date, status, description and a TVmaze link. It follows the light or dark theme. Missing data is left out, so no `undefined`, `null` or empty field is visible.
+
+The list and search responses already contain `status` and `summary`, but `normalizeShow` drops them. No extra request is needed.
+
+##### Питання та відповіді
+
+1. Питання: Якою мовою показувати статус серіалу?
+   Відповідь: Українською. Невідомий новий статус показується як в API. Жанри лишаються англійською, як на картках.
+2. Питання: Що означає «короткий опис» у вікні?
+   Відповідь: Увесь summary без HTML-тегів. Якщо він довгий, вміст вікна прокручується.
+
+##### Steps
+
+###### 1. NOTES.md
+
+Append a `## Feature 4` section at the end with `### Prompt` (the prompt unchanged), `### Plan changes` (in Ukrainian, or `None`), `### Plan` (this plan, headings three levels lower). This is done before any code.
+
+###### 2. `src/api/tvmaze.ts`
+
+- Add `status: string | null` and `summary: string | null` to `Show`.
+- `normalizeShow`: keep a non-blank string. `null` gives `null`. Any other value gives `null` plus the existing "used defaults" warning.
+- Drop blank genre names too, so the genres line cannot contain an empty item.
+
+###### 3. New `src/format.ts`
+
+- `formatRating`: moved from `ShowCard.tsx`, because the card and the modal both need it.
+- `formatPremiered`: `2008-01-20` → «20 січня 2008 р.», calculated in UTC so the day does not shift. If the value is not a full valid date, only the year is shown.
+
+###### 4. `src/components/ShowCard.tsx`
+
+- New prop `onSelect(show)`. The link to TVmaze becomes a `<button>` inside the `<h2>`. Its clickable area covers the whole card, so a click anywhere on the card works and the heading stays valid for screen readers.
+- The look, hover and focus outline of the card stay the same.
+
+###### 5. New component `src/components/ShowModal.tsx`
+
+- Props: `show`, `onClose`. Uses the native `<dialog>` with `showModal()`. The browser then provides Esc, keeps the focus inside, blocks the page behind, and returns the focus to the card after closing.
+- All three ways to close go through the dialog `close` event, which calls `onClose`:
+  - the «Закрити» button (×), always visible while the content scrolls;
+  - Esc, handled by the browser;
+  - a click on the backdrop. The press must also start on the backdrop, so selecting text and releasing the mouse outside does not close the window.
+- Content: poster, name, then «Рейтинг», «Жанри», «Дата прем'єри», «Статус», «Опис», and the link «Відкрити на TVmaze» (new tab).
+- Each field is rendered only when it has a value. A missing poster leaves no placeholder or gap.
+- Status texts: Ended «Завершено», Running «Виходить», To Be Determined «Ще не визначено», In Development «У розробці».
+- The summary HTML is parsed with `DOMParser` and shown as plain text paragraphs. No raw HTML is inserted into the page. A summary with tags but no text counts as missing.
+- Tailwind styles: `white` / `slate-900` background, `slate-900` / `slate-100` text, the same indigo focus outline as the other controls, dark semi-transparent backdrop. Poster beside the text on wide screens, above it on narrow ones. The height is limited to the screen.
+
+###### 6. `src/App.tsx` and `src/index.css`
+
+- `App` keeps the selected show in state, passes `onSelect` to the cards and renders `ShowModal` when a show is selected.
+- `index.css`: the page behind does not scroll while a dialog is open.
+
+###### 7. Tests
+
+- `src/test/setup.ts`: a small stand-in for `showModal()` and `close()`, because the installed jsdom 31.1.0 does not have them.
+- `src/test/fixtures.ts`: add `status` and `summary`.
+- `src/App.test.tsx`, new cases: a card click opens the modal with all fields of that show; the close button and a backdrop click close it; a click inside, or a press that starts inside, does not; another show opens with its own data; a show with missing data has no such labels and no `undefined` or `null`; HTML in the summary is shown as text; a date that is only a year.
+- `src/api/tvmaze.test.ts`, new cases: valid, `null`, blank and wrong-type `status` and `summary`; blank genres.
+- Two existing tests change because the requested behavior changes: the poster alt test looks for a button instead of a link, and the "keeps only the checked fields" test expects `status` and `summary`.
+
+##### Files
+
+- `NOTES.md`, `src/api/tvmaze.ts`, `src/components/ShowCard.tsx`, `src/App.tsx`, `src/index.css`, `src/test/setup.ts`, `src/test/fixtures.ts`, `src/App.test.tsx`, `src/api/tvmaze.test.ts` — changed.
+- `src/format.ts`, `src/components/ShowModal.tsx` — new.
+- No new dependencies.
+
+##### Verification
+
+1. `npm test`, `npm run lint`, `npm run build` — run before the first code change for a baseline, and again at the end.
+2. `npm run dev`, open the page in Chrome (claude-in-chrome):
+   - Click the «Breaking Bad» card → compare every field with the API: 9,2; Drama, Crime, Thriller; 20 січня 2008 р.; «Завершено»; description; link to `tvmaze.com/shows/169/breaking-bad`.
+   - Close the window three times: with the button, with a real Esc key press, and with a click outside. Check that a click inside does not close it.
+   - Open another show → its data is shown, nothing is left from «Breaking Bad».
+   - Missing data: search «Talking Bad» (no rating and no genres in the API). Then replace `fetch` in the page to get a show without a poster, date, status and description.
+   - Look at the window in the light and dark themes, and read the computed colors.
+   - Check that the focus returns to the card and that a long description scrolls.
+   - Read the console and quote any errors.
+3. Report what was checked, what was seen, and what was not checked (for example, other browsers, a real phone, a real screen reader).
+
+No commit until the user asks for it.
+
+##### Decisions not specified by the user
+
+- A card no longer opens TVmaze directly, and Ctrl/Cmd-click on a card no longer opens a new tab. The TVmaze link is now in the modal.
+- Cards keep «Немає рейтингу» and «Немає постера». The rule about hidden missing fields applies to the modal only.
+- The modal uses the medium poster that the card already loaded. It appears at once, but is less sharp on high-density screens. The original files can be much larger.
+- The open modal is not stored in the URL: a reload closes it, and the browser Back button does not close it.
+- The new interface text is in Ukrainian, like the rest of the page. The description stays in English, because TVmaze has no Ukrainian text.
+
+### Code review
+
+#### Рев'ю 1
+
+- Подвійне натискання на картку біля краю сторінки відкриває вікно й одразу закриває його, бо друге натискання потрапляє на фон (important). Рішення: виправити.
+- Слова з різних блоків опису злипаються, якщо summary містить інші теги, ніж `<p>` і `<br>`, наприклад `<li>` або `<div>` (important). Рішення: виправити.
+- Довгий опис може не прокручуватися з клавіатури в Safari і старих версіях Chrome, бо область прокрутки не отримує фокус (important). Рішення: виправити.
+
+#### Рев'ю 2
+
+- Подвійне натискання на фон або на × закриває вікно й одразу відкриває інше, бо друге натискання потрапляє на картку під курсором (important). Рішення: виправити за варіантом 2 — у `ShowModal.tsx` для всієї сторінки, а не лише в `ShowCard.tsx`, як радило рев'ю.
+
+#### Рев'ю 3
+
+- None
+
+### After review
+
+- Виправити всі три знахідки рев'ю 1.
+- Пояснити, чи виправлення після рев'ю 1 прибирають причину, чи лише ховають симптом.
+- Виправити знахідку рев'ю 2 за варіантом 2.
+
+### Browser check
+
+- Відкрив http://localhost:5173/ — побачив 20 карток у світлій темі, перша «Breaking Bad».
+- Клікнув на картку «Breaking Bad» — відкрилося вікно: постер, ★ 9,2, Drama, Crime, Thriller, 20 січня 2008 р., «Завершено», опис і посилання на TVmaze; дані збіглися з API.
+- Порівняв сторінку до і після відкриття вікна — побачив, що вона зсувається вбік, бо зникає смуга прокрутки; після виправлення повторив — зсуву немає.
+- Клікнув усередині вікна — вікно лишилося відкритим.
+- Виділив мишею текст у вікні й відпустив кнопку миші поза ним — вікно лишилося відкритим.
+- Клікнув на × — вікно закрилося.
+- Клікнув на текст картки «Breaking Bad» і натиснув Esc — вікно відкрилося й закрилося, фокус повернувся на картку.
+- Відкрив вікно і клікнув поза ним — вікно закрилося.
+- Клікнув на картку «Firefly» — побачив дані «Firefly», від «Breaking Bad» нічого не лишилося.
+- Клікнув на перемикач теми й відкрив «Breaking Bad» — побачив темне вікно зі світлим текстом; у світлій темі вікно біле з темним текстом.
+- Ввів у пошук «Talking Bad» і клікнув на першу картку — полів «Рейтинг» і «Жанри» немає, решта даних є.
+- Імітував серіал без даних підміною `fetch`, ввів «simulated» і клікнув на його картку — побачив лише назву, × і посилання, без `undefined`, `null` і порожніх полів.
+- Імітував серіал із дуже довгим описом, відкрив його і прокрутив коліщатком — вміст прокрутився, назва і × лишилися на місці.
+- Виділив фокусом картку «Breaking Bad» і натиснув Enter — вікно відкрилося, на × видно рамку фокуса.
+- Відкрив сторінку в рамці шириною 390 px і відкрив «Breaking Bad» скриптом — постер над текстом, усе вміщується, вміст прокручується до посилання.
+- Прочитав консоль після цих дій — помилок немає, лише службові повідомлення Vite.
+- Після виправлень рев'ю 1 двічі швидко клікнув на «Breaking Bad» — вікно лишилося відкритим, хоча другий клік потрапив на фон.
+- Клікнув один раз поза вікном — вікно закрилося.
+- Імітував опис зі списком і відкрив серіал — «Season one» і «Season two» показані окремими рядками.
+- Натиснув Tab і 5 разів стрілку вниз у вікні з довгим описом — побачив рамку фокуса, опис прокрутився на 200 px.
+- Натиснув Esc — вікно закрилося.
+- Прочитав консоль після виправлень рев'ю 1 — нових повідомлень немає.
+- Після виправлення рев'ю 2 двічі клікнув на фон над карткою «Person of Interest» — вікно закрилося, інше не відкрилося.
+- Двічі клікнув на фон над перемикачем теми — вікно закрилося, тема не змінилася.
+- Двічі клікнув на × у вікні «Firefly» над карткою «The Wire» — вікно закрилося, інше не відкрилося.
+- Двічі клікнув на картку «The Wire» там, де з'являється × — вікно відкрилося й лишилося відкритим.
+- Клікнув на × один раз — вікно закрилося.
+- Прочитав консоль після виправлення рев'ю 2 — нових повідомлень немає.

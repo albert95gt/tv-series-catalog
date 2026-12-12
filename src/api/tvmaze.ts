@@ -15,6 +15,9 @@ export interface Show {
   url: string
   genres: string[]
   premiered: string | null
+  status: string | null
+  // HTML from TVmaze: convert it to text before showing it.
+  summary: string | null
   rating: { average: number | null }
   image: { medium: string; original: string } | null
 }
@@ -34,6 +37,10 @@ export function selectTopRated(shows: Show[], limit: number): RatedShow[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
 }
 
 function isHttpUrl(value: unknown): value is string {
@@ -69,7 +76,7 @@ export function normalizeShow(item: unknown): Show | null {
 
   let genres: string[] = []
   if (Array.isArray(item.genres)) {
-    genres = item.genres.filter((g): g is string => typeof g === 'string')
+    genres = item.genres.filter(isNonBlankString)
     if (genres.length !== item.genres.length) corrected.push('genres')
   } else {
     corrected.push('genres')
@@ -79,6 +86,14 @@ export function normalizeShow(item: unknown): Show | null {
   let premiered: string | null = null
   if (typeof item.premiered === 'string' && /^\d{4}/.test(item.premiered)) premiered = item.premiered
   else if (item.premiered !== null) corrected.push('premiered')
+
+  let status: string | null = null
+  if (isNonBlankString(item.status)) status = item.status
+  else if (item.status !== null) corrected.push('status')
+
+  let summary: string | null = null
+  if (isNonBlankString(item.summary)) summary = item.summary
+  else if (item.summary !== null) corrected.push('summary')
 
   // Build the image from checked fields only; a bad original falls back to medium.
   let image: Show['image'] = null
@@ -116,7 +131,7 @@ export function normalizeShow(item: unknown): Show | null {
     console.warn(`TVmaze: show ${item.id} has invalid ${corrected.join(', ')}; used defaults`)
   }
 
-  // Only checked fields: unchecked raw fields (summary, _embedded, ...) stay out of state.
+  // Only checked fields: unchecked raw fields (network, _embedded, ...) stay out of state.
   // id, name and url passed the checks above, so the casts are safe.
   return {
     id: item.id as number,
@@ -124,6 +139,8 @@ export function normalizeShow(item: unknown): Show | null {
     url: item.url as string,
     genres,
     premiered,
+    status,
+    summary,
     image,
     rating: { average },
   }

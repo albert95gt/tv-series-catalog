@@ -41,13 +41,13 @@ describe('normalizeShow', () => {
   it('keeps only the checked fields and drops other raw fields', () => {
     const raw = {
       ...makeShow(1, 8),
-      summary: '<p>Long text</p>',
+      network: { name: 'AMC' },
       _embedded: { cast: [] },
       rating: { average: 8, extra: 1 },
     }
     const result = normalizeShow(raw)
     expect(Object.keys(result ?? {}).sort()).toEqual(
-      ['genres', 'id', 'image', 'name', 'premiered', 'rating', 'url'].sort(),
+      ['genres', 'id', 'image', 'name', 'premiered', 'rating', 'status', 'summary', 'url'].sort(),
     )
     expect(result?.rating).toEqual({ average: 8 })
   })
@@ -151,6 +151,32 @@ describe('normalizeShow', () => {
     expect(warn).toHaveBeenCalledWith(
       'TVmaze: show 7 has invalid genres, premiered, image; used defaults',
     )
+  })
+
+  it('keeps a null status and a null summary without a warning', () => {
+    const warn = spyWarn()
+    const show = { ...makeShow(1, 8), status: null, summary: null }
+    expect(normalizeShow(show)).toEqual(show)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each(['', '  ', 5, { text: 'x' }, undefined])(
+    'sets status and summary to null and warns when they are %j',
+    (value) => {
+      const warn = spyWarn()
+      const show = { ...makeShow(9, 8), status: value, summary: value }
+      expect(normalizeShow(show)).toMatchObject({ status: null, summary: null })
+      expect(warn).toHaveBeenCalledWith(
+        'TVmaze: show 9 has invalid status, summary; used defaults',
+      )
+    },
+  )
+
+  it('drops blank genres and warns', () => {
+    const warn = spyWarn()
+    const show = { ...makeShow(9, 8), genres: ['Drama', '', ' '] }
+    expect(normalizeShow(show)).toMatchObject({ genres: ['Drama'] })
+    expect(warn).toHaveBeenCalledWith('TVmaze: show 9 has invalid genres; used defaults')
   })
 
   it('accepts an http(s) url in any letter case', () => {

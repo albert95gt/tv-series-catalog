@@ -7,6 +7,8 @@ export function makeShow(id: number, rating: number | null): Show {
     url: `https://www.tvmaze.com/shows/${id}`,
     genres: ['Drama'],
     premiered: '2010-05-01',
+    status: 'Ended',
+    summary: `<p>Summary of show ${id}.</p>`,
     rating: { average: rating },
     image: null,
   }

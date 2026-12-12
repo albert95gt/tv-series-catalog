@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
+import type { Show } from './api/tvmaze'
 import { EmptyState } from './components/EmptyState'
 import { ErrorMessage } from './components/ErrorMessage'
 import { LoadingIndicator } from './components/LoadingIndicator'
 import { ShowCard } from './components/ShowCard'
+import { ShowModal } from './components/ShowModal'
 import { ThemeToggle } from './components/ThemeToggle'
 import { useShowSearch } from './hooks/useShowSearch'
 import { useTopShows } from './hooks/useTopShows'
 
 export default function App() {
   const [query, setQuery] = useState('')
+  const [selectedShow, setSelectedShow] = useState<Show | null>(null)
   const topShows = useTopShows()
   const { search, retry } = useShowSearch(query)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -75,7 +78,7 @@ export default function App() {
         {state.status === 'success' && state.shows.length > 0 && (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {state.shows.map((show) => (
-              <ShowCard key={show.id} show={show} />
+              <ShowCard key={show.id} show={show} onSelect={setSelectedShow} />
             ))}
           </ul>
         )}
@@ -92,6 +95,7 @@ export default function App() {
         </a>{' '}
         (CC BY-SA 4.0)
       </footer>
+      {selectedShow && <ShowModal show={selectedShow} onClose={() => setSelectedShow(null)} />}
     </div>
   )
 }

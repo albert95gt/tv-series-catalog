@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { SEARCH_URL, SHOWS_URL } from './api/tvmaze'
+import { SEARCH_URL, SHOWS_URL, type Show } from './api/tvmaze'
 import { SEARCH_DEBOUNCE_MS } from './hooks/useShowSearch'
 import { makeShow } from './test/fixtures'
 
@@ -93,9 +93,9 @@ describe('App', () => {
     }
     mockFetch(() => Promise.resolve(Response.json([show])))
     render(<App />)
-    const link = await screen.findByRole('link', { name: /Show 1/ })
-    expect(link.querySelector('img')).toHaveAttribute('alt', '')
-    expect(link).toHaveAccessibleName(expect.not.stringContaining('Постер'))
+    const button = await screen.findByRole('button', { name: /Show 1/ })
+    expect(button.closest('li')?.querySelector('img')).toHaveAttribute('alt', '')
+    expect(button).toHaveAccessibleName(expect.not.stringContaining('Постер'))
   })
 
   it('shows a message when no show has a rating', async () => {
@@ -495,5 +495,204 @@ describe('App theme', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('Show 2')
     expect(screen.getByText('Show 2')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('App show modal', () => {
+  const breakingBad = {
+    ...makeShow(169, 9.2),
+    name: 'Breaking Bad',
+    url: 'https://www.tvmaze.com/shows/169/breaking-bad',
+    genres: ['Drama', 'Crime'],
+    premiered: '2008-01-20',
+    status: 'Ended',
+    summary: '<p><b>Breaking Bad</b> follows Walter &amp; Jesse.</p><p>Second<br />third.</p>',
+    image: { medium: 'https://example.test/m.jpg', original: 'https://example.test/o.jpg' },
+  }
+
+  async function openModal(show: Show, ...others: unknown[]) {
+    mockFetch(() => Promise.resolve(Response.json([show, ...others])))
+    // StrictMode, as in main.tsx: the modal must survive the effect re-run.
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: show.name }))
+    return screen.getByRole('dialog', { name: show.name })
+  }
+
+  function labels(dialog: HTMLElement) {
+    return Array.from(dialog.querySelectorAll('dt'), (dt) => dt.textContent)
+  }
+
+  function fieldValue(dialog: HTMLElement, label: string) {
+    return within(dialog).getByText(label, { selector: 'dt' }).nextElementSibling
+  }
+
+  it('shows all the data of the clicked show', async () => {
+    const dialog = await openModal(breakingBad)
+    expect(dialog.querySelector('img')).toHaveAttribute('src', 'https://example.test/m.jpg')
+    expect(labels(dialog)).toEqual(['Рейтинг', 'Жанри', "Дата прем'єри", 'Статус', 'Опис'])
+    expect(fieldValue(dialog, 'Рейтинг')).toHaveTextContent('★ 9,2')
+    expect(fieldValue(dialog, 'Жанри')).toHaveTextContent('Drama, Crime')
+    expect(fieldValue(dialog, "Дата прем'єри")).toHaveTextContent('20 січня 2008 р.')
+    expect(fieldValue(dialog, 'Статус')).toHaveTextContent('Завершено')
+    expect(within(dialog).getByRole('link', { name: 'Відкрити на TVmaze' })).toHaveAttribute(
+      'href',
+      breakingBad.url,
+    )
+  })
+
+  it('shows the summary as text paragraphs, without its HTML', async () => {
+    const dialog = await openModal(breakingBad)
+    const paragraphs = Array.from(
+      fieldValue(dialog, 'Опис')?.querySelectorAll('p') ?? [],
+      (p) => p.innerHTML,
+    )
+    expect(paragraphs).toEqual(['Breaking Bad follows Walter &amp; Jesse.', 'Second', 'third.'])
+  })
+
+  it.each([
+    ['Intro<ul><li>Season one</li><li>Season two</li></ul>', ['Intro', 'Season one', 'Season two']],
+    ['<div class="a">First.</div><div>Second.</div>', ['First.', 'Second.']],
+    ['<h3>Title</h3>Text with <b>bold</b> word', ['Title', 'Text with bold word']],
+  ])('keeps the blocks of the summary %j apart', async (summary, expected) => {
+    const dialog = await openModal({ ...breakingBad, summary })
+    const paragraphs = fieldValue(dialog, 'Опис')?.querySelectorAll('p') ?? []
+    expect(Array.from(paragraphs, (p) => p.textContent)).toEqual(expected)
+  })
+
+  it('lets the keyboard focus the scrolling content', async () => {
+    const dialog = await openModal(breakingBad)
+    const content = within(dialog).getByRole('region', { name: 'Інформація про серіал' })
+    content.focus()
+    expect(content).toHaveFocus()
+  })
+
+  it('closes with the close button', async () => {
+    const dialog = await openModal(breakingBad)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Закрити' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes with a click on the backdrop', async () => {
+    const dialog = await openModal(breakingBad)
+    // The browser reports the dialog element as the target of a backdrop click.
+    fireEvent.pointerDown(dialog)
+    fireEvent.click(dialog)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('stays open when the second click of a double click lands on the backdrop', async () => {
+    const dialog = await openModal(breakingBad)
+    // The first click opened the modal; the browser counts the second one as detail 2.
+    fireEvent.pointerDown(dialog)
+    fireEvent.click(dialog, { detail: 2 })
+    expect(dialog).toBeInTheDocument()
+  })
+
+  it('does not pass the rest of the opening double click to the close button or the link', async () => {
+    const dialog = await openModal(breakingBad)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Закрити' }), { detail: 2 })
+    expect(dialog).toBeInTheDocument()
+    // fireEvent returns false when the default action (here: opening the link) is prevented.
+    const link = within(dialog).getByRole('link', { name: 'Відкрити на TVmaze' })
+    expect(fireEvent.click(link, { detail: 3 })).toBe(false)
+  })
+
+  it.each(['backdrop', 'close button'])(
+    'does not pass the rest of a double click on the %s to the page behind',
+    async (target) => {
+      const dialog = await openModal(breakingBad, makeShow(2, 8))
+      if (target === 'backdrop') fireEvent.pointerDown(dialog)
+      fireEvent.click(
+        target === 'backdrop' ? dialog : within(dialog).getByRole('button', { name: 'Закрити' }),
+        { detail: 1 },
+      )
+      expect(dialog).not.toBeInTheDocument()
+
+      // The second and third clicks land on whatever the closed modal uncovered.
+      const card = screen.getByRole('button', { name: 'Show 2' })
+      const themeSwitch = screen.getByRole('switch', { name: 'Темна тема' })
+      fireEvent.click(themeSwitch, { detail: 2 })
+      fireEvent.click(card, { detail: 3 })
+      expect(themeSwitch).not.toBeChecked()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      // A new single click works at once.
+      fireEvent.click(card, { detail: 1 })
+      expect(screen.getByRole('dialog', { name: 'Show 2' })).toBeInTheDocument()
+    },
+  )
+
+  it('stays open after a click inside or a press that starts inside', async () => {
+    const dialog = await openModal(breakingBad)
+    const status = within(dialog).getByText('Завершено')
+    fireEvent.pointerDown(status)
+    fireEvent.click(status)
+    expect(dialog).toBeInTheDocument()
+
+    // Text selection that ends outside: the press is inside, the click is on the dialog.
+    fireEvent.pointerDown(status)
+    fireEvent.click(dialog)
+    expect(dialog).toBeInTheDocument()
+  })
+
+  it('shows the data of another show after the first one is closed', async () => {
+    const first = await openModal(breakingBad, { ...makeShow(2, 8), status: 'Running' })
+    fireEvent.click(within(first).getByRole('button', { name: 'Закрити' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2' }))
+
+    const second = screen.getByRole('dialog', { name: 'Show 2' })
+    expect(fieldValue(second, 'Статус')).toHaveTextContent('Виходить')
+    expect(fieldValue(second, 'Опис')).toHaveTextContent('Summary of show 2.')
+    expect(second).not.toHaveTextContent('Breaking Bad')
+    expect(second.querySelector('img')).not.toBeInTheDocument()
+  })
+
+  it('leaves out every field without data', async () => {
+    mockFetch((url) =>
+      Promise.resolve(
+        Response.json(
+          url === SHOWS_URL
+            ? []
+            : [
+                {
+                  score: 1,
+                  show: {
+                    ...makeShow(3, null),
+                    genres: [],
+                    premiered: null,
+                    status: null,
+                    // Tags without text count as missing too.
+                    summary: '<p> </p>',
+                  },
+                },
+              ],
+        ),
+      ),
+    )
+    render(<App />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Show 3' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 3' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Show 3' })
+    expect(dialog.querySelector('img, dl')).not.toBeInTheDocument()
+    // Only the name, the close button and the link are left.
+    expect(dialog.textContent).toBe('Show 3×Відкрити на TVmaze')
+  })
+
+  it.each([
+    ['1999', '1999'],
+    ['2008-02-31', '2008'],
+  ])('shows only the year when the premiere date is %j', async (premiered, text) => {
+    const dialog = await openModal({ ...breakingBad, premiered })
+    expect(fieldValue(dialog, "Дата прем'єри")?.textContent).toBe(text)
+  })
+
+  it('shows an unknown status as the API gives it', async () => {
+    const dialog = await openModal({ ...breakingBad, status: 'On Hiatus' })
+    expect(fieldValue(dialog, 'Статус')).toHaveTextContent('On Hiatus')
   })
 })

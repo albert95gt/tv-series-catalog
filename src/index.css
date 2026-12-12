@@ -11,3 +11,10 @@
 :root.dark {
   color-scheme: dark;
 }
+
+/* The page behind an open modal window does not scroll. The padding replaces the hidden
+   scrollbar, so the page does not shift sideways. ShowModal sets the width. */
+:root:has(dialog[open]) {
+  overflow: hidden;
+  padding-right: var(--scrollbar-width, 0);
+}
