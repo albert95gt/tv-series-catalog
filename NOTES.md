@@ -267,3 +267,149 @@ Append a `## Feature 2` section after Feature 1 with `### Prompt` (the prompt un
 - Після виправлень рев'ю 2 відкрив сторінку, імітував збій мережі підміною `fetch` і ввів «Breaking Bad» — побачив «Не вдалося виконати пошук.» і кнопку «Спробувати ще раз».
 - Імітував відповідь 429 і натиснув кнопку «Спробувати ще раз» клавішею Enter — помилка зникла, фокус перейшов у поле пошуку, через 3 секунди пішов повторний запит і з'явилося 8 карток.
 - Прочитав консоль після цих імітацій — одна помилка, спричинена імітованим збоєм: `Failed to search TV shows: TypeError: Failed to fetch`.
+
+## Feature 3
+
+### Prompt
+
+Додай перемикач світлої і темної теми.
+Вибрана тема зберігається після перезавантаження сторінки.
+Готово, коли світлій темі сторінка має світлий фон і темний текст, а в темній темі — темний фон і світлий текст. Картки серіалів, поле пошуку, індикатор завантаження та повідомлення повинні відповідати вибраній темі.
+Натисни на перемикач, активуй темну тему та перезавантаж сторінку. Перевір, що темна тема збереглася. Потім перемкнися на світлу тему, перезавантаж сторінку та перевір, що світла тема також збереглася.
+
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло.
+Після затвердження плану спершу створи в NOTES.md розділ «Feature 3» з підрозділами Prompt, Plan changes і Plan.
+У Prompt встав цей промпт без змін.
+У Plan changes перелічи українською, що я просив змінити в плані, або напиши None.
+У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Plan: Light and dark theme switch (Feature 3)
+
+##### Context
+
+The catalog has only a light look. The user wants a switch between a light and a dark theme, and the choice must survive a page reload. Light theme: light background, dark text. Dark theme: dark background, light text. Show cards, the search field, the loading indicator and messages follow the theme.
+
+##### Питання та відповіді
+
+1. Питання: Яку тему показувати при першому відкритті, коли користувач ще нічого не вибрав?
+   Відповідь: Як у системі. Після натискання на перемикач діє лише збережений вибір.
+2. Питання: Як має виглядати перемикач теми?
+   Відповідь: Повзунок «увімкнено/вимкнено» з підписом «Темна тема».
+3. Питання: Де розмістити перемикач теми?
+   Відповідь: Праворуч від заголовка «Каталог серіалів», в одному рядку з ним. Поле пошуку лишається на місці.
+
+##### Steps
+
+###### 1. NOTES.md
+
+Append a `## Feature 3` section at the end with `### Prompt` (the prompt unchanged), `### Plan changes` (in Ukrainian, or `None`), `### Plan` (this plan, headings shifted three levels down: `#` → `####`, `##` → `#####`, `###` → `######`). This is done before any code.
+
+###### 2. `index.html`
+
+Add a small inline script in `<head>`. It runs before the page is drawn, so a saved dark theme does not flash light first.
+
+- Read `localStorage.theme` inside `try/catch` (storage can be blocked).
+- Saved `dark` or `light` → use it. Anything else → use `matchMedia('(prefers-color-scheme: dark)')`.
+- Dark → add the class `dark` to `<html>`.
+
+###### 3. `src/index.css`
+
+- `@custom-variant dark (&:where(.dark, .dark *));` so Tailwind `dark:` classes follow the class, not the system setting.
+- `color-scheme: light` on `:root`, `color-scheme: dark` on `:root.dark`, so the scrollbar and the native clear button of the search field match the theme.
+
+###### 4. New hook `src/hooks/useTheme.ts`
+
+- Returns `{ isDark, toggleTheme }`.
+- Initial value: whether `<html>` has the class `dark`. The script in `index.html` is the only place that decides the starting theme.
+- `toggleTheme` changes the class and the state, and saves `dark` or `light` in `localStorage.theme`. If saving fails, the theme still changes and `console.warn` gives the reason.
+
+###### 5. New component `src/components/ThemeToggle.tsx`
+
+- `<button type="button" role="switch" aria-checked={isDark}>` with the visible label «Темна тема» and a slider. Works with mouse, Space and Enter. Has the same style of focus outline as the other controls.
+
+###### 6. `src/App.tsx` and the other components
+
+- `App.tsx`: put the `<h1>` and `ThemeToggle` in one flex row. The row wraps on a narrow screen.
+- Add `dark:` classes next to the existing ones. The light look does not change.
+
+| Part | Dark colors |
+| --- | --- |
+| Page, heading, footer (`App.tsx`) | background `slate-950`, heading `slate-100`, footer `slate-400` |
+| Search field (`App.tsx`) | background `slate-900`, text `slate-100`, border `slate-700`, placeholder `slate-400` |
+| `ShowCard.tsx` | background `slate-900`, border `slate-700`, name `slate-100`, rating `slate-300`, genres `slate-400`, «Немає постера» on `slate-800` |
+| `LoadingIndicator.tsx` | text `slate-300`, ring `slate-700` with `indigo-400` |
+| `EmptyState.tsx` | text `slate-300` |
+| `ErrorMessage.tsx` | background `red-950`, border `red-800`, text `red-200`, button stays red with white text |
+
+###### 7. Tests
+
+- `src/App.test.tsx`: the switch is off without the class `dark` and on with it; a click adds the class and saves `dark`; a second click removes it and saves `light`; blocked storage does not break the switch; the theme change keeps the search text and sends no new request. Clear `localStorage` and the class after each test. Existing tests stay unchanged.
+- New `src/theme-init.test.ts`: run the real script from `index.html` (imported with `?raw`): saved `dark` and saved `light` win over the system setting; no saved value or an unknown value → the system setting; blocked storage → the system setting.
+
+##### Files
+
+- `NOTES.md`, `index.html`, `src/index.css`, `src/App.tsx`, `src/components/ShowCard.tsx`, `LoadingIndicator.tsx`, `EmptyState.tsx`, `ErrorMessage.tsx`, `src/App.test.tsx` — changed.
+- `src/hooks/useTheme.ts`, `src/components/ThemeToggle.tsx`, `src/theme-init.test.ts` — new.
+- No new dependencies.
+
+##### Verification
+
+1. `npm test`, `npm run lint`, `npm run build` — all pass. Before the change: 91 tests pass.
+2. `npm run dev`, open the page in Chrome (claude-in-chrome):
+   - Click the switch to dark → dark background, light text, dark cards and search field. Reload → still dark.
+   - Click the switch to light → light background, dark text. Reload → still light.
+   - In both themes look at: cards, the search field with text, «Серіалів не знайдено.» (query «zzzxq12345»), the loading indicator and the search error. For the last two, delay or fail `fetch` in the page.
+   - Read the computed background and text colors, not only screenshots.
+   - Read the console and quote any errors. Mark the ones caused by the simulated failure.
+3. Report what was checked, what was seen, and what was not checked (for example, other browsers, a real screen reader).
+
+No commit until the user asks for it.
+
+##### Decisions not specified by the user
+
+- The choice is stored in `localStorage`, so it is per browser and per device. There is no server to keep it on.
+- If nothing is saved and the system theme changes while the page is open, the page changes only after a reload. This keeps the code small.
+- Two open tabs do not sync. The other tab takes the new theme after a reload.
+- After the first click there is no way back to "as in the system" except clearing the site data. The switch has only two positions.
+- The new interface text is in Ukrainian, like the rest of the page.
+
+### Code review
+
+#### Рев'ю 1
+
+- У режимі високої контрастності Windows (forced colors) повзунок теми невидимий, тому не видно, чи ввімкнена темна тема (important). Рішення: виправити.
+
+#### Рев'ю 2
+
+- None
+
+### After review
+
+- Виправити знахідку 1 рев'ю 1.
+
+### Browser check
+
+- Відкрив http://localhost:5173/ без збереженої теми — побачив 20 карток і темну тему, бо в системі ввімкнена темна.
+- Клікнув на повзунок «Темна тема» — тема стала світлою, у `localStorage` збереглося `light`.
+- Ще раз клікнув на повзунок — тема стала темною, у `localStorage` збереглося `dark`.
+- Перезавантажив сторінку — темна тема збереглася: темний фон, світлий текст, темні картки й поле пошуку.
+- Клікнув на повзунок і перезавантажив сторінку — світла тема збереглася, хоча система темна: світлий фон, темний текст, білі картки й поле пошуку.
+- Прочитав консоль після цих дій — помилок немає, лише службові повідомлення Vite.
+- Ввів «zzzxq12345» у світлій темі — побачив темний текст «Серіалів не знайдено.» на світлому фоні.
+- Клікнув на повзунок — побачив те саме повідомлення світлим текстом на темному фоні, введений запит залишився в полі.
+- Імітував запит без відповіді підміною `fetch` і ввів «Breaking Bad» у темній темі — побачив індикатор завантаження в темних кольорах.
+- Клікнув на повзунок під час завантаження — індикатор став світлої теми.
+- Імітував збій мережі у світлій темі — побачив «Не вдалося виконати пошук.» темно-червоним текстом на світло-червоному фоні.
+- Клікнув на повзунок — побачив те саме повідомлення світлим текстом на темно-червоному фоні.
+- Прочитав консоль після імітації збою — одна помилка, спричинена імітацією: `Failed to search TV shows: TypeError: Simulated network failure`.
+- До виправлення рев'ю 1 відкрив сторінку в окремому headless Chrome з імітацією forced colors і перемкнув повзунок скриптом — побачив лише напис «Темна тема», без повзунка.
+- Після виправлення повторив те саме — побачив рамку й кружечок: ліворуч, коли вимкнено, і праворуч, коли ввімкнено.
+- Після виправлення зробив знімки повзунка без імітації forced colors в обох темах — вони побайтно збігаються зі знімками до виправлення.

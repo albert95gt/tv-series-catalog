@@ -20,6 +20,8 @@ function silenceConsoleError() {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  localStorage.clear()
+  document.documentElement.classList.remove('dark')
 })
 
 describe('App', () => {
@@ -416,4 +418,82 @@ describe('App search', () => {
       }
     },
   )
+})
+
+describe('App theme', () => {
+  function themeSwitch() {
+    return screen.getByRole('switch', { name: 'Темна тема' })
+  }
+
+  function pageIsDark() {
+    return document.documentElement.classList.contains('dark')
+  }
+
+  it('shows the switch off in the light theme', () => {
+    mockFetch(() => new Promise<Response>(() => {}))
+    render(<App />)
+    expect(themeSwitch()).not.toBeChecked()
+  })
+
+  it('shows the switch on when the page starts dark', () => {
+    document.documentElement.classList.add('dark')
+    mockFetch(() => new Promise<Response>(() => {}))
+    render(<App />)
+    expect(themeSwitch()).toBeChecked()
+  })
+
+  it('changes and saves the theme on each click', () => {
+    mockFetch(() => new Promise<Response>(() => {}))
+    render(<App />)
+
+    fireEvent.click(themeSwitch())
+    expect(themeSwitch()).toBeChecked()
+    expect(pageIsDark()).toBe(true)
+    expect(localStorage.getItem('theme')).toBe('dark')
+
+    fireEvent.click(themeSwitch())
+    expect(themeSwitch()).not.toBeChecked()
+    expect(pageIsDark()).toBe(false)
+    expect(localStorage.getItem('theme')).toBe('light')
+  })
+
+  it('still changes the theme and logs the cause when storage is blocked', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const cause = new DOMException('Blocked', 'SecurityError')
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw cause
+    })
+    mockFetch(() => new Promise<Response>(() => {}))
+    render(<App />)
+
+    fireEvent.click(themeSwitch())
+    expect(themeSwitch()).toBeChecked()
+    expect(pageIsDark()).toBe(true)
+    expect(warn).toHaveBeenCalledWith('Failed to save the theme:', cause)
+  })
+
+  it('keeps the search text and sends no new request when the theme changes', async () => {
+    const fetchMock = mockFetch((url) =>
+      Promise.resolve(
+        Response.json(url === SHOWS_URL ? [makeShow(1, 9)] : [{ score: 1, show: makeShow(2, 8) }]),
+      ),
+    )
+    render(<App />)
+    await screen.findByText('Show 1')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Show 2' } })
+    await screen.findByText('Show 2')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Fake timers: a wrongly restarted search would send its request after the debounce.
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(themeSwitch())
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(screen.getByRole('searchbox')).toHaveValue('Show 2')
+    expect(screen.getByText('Show 2')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
 })

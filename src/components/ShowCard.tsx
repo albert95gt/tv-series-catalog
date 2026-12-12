@@ -22,7 +22,7 @@ export function ShowCard({ show }: ShowCardProps) {
         href={show.url}
         target="_blank"
         rel="noopener noreferrer"
-        className="flex h-full flex-col overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-slate-200 transition hover:shadow-md hover:ring-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+        className="flex h-full flex-col overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-slate-200 transition hover:shadow-md hover:ring-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:bg-slate-900 dark:ring-slate-700 dark:hover:ring-slate-500 dark:focus-visible:outline-indigo-400"
       >
         {show.image ? (
           <img
@@ -33,13 +33,13 @@ export function ShowCard({ show }: ShowCardProps) {
             className="aspect-[2/3] w-full object-cover"
           />
         ) : (
-          <div className="flex aspect-[2/3] w-full items-center justify-center bg-slate-200 text-sm text-slate-500">
+          <div className="flex aspect-[2/3] w-full items-center justify-center bg-slate-200 text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">
             Немає постера
           </div>
         )}
         <div className="flex flex-1 flex-col gap-1 p-3">
-          <h2 className="font-semibold leading-snug text-slate-900">{show.name}</h2>
-          <p className="text-sm text-slate-600">
+          <h2 className="font-semibold leading-snug text-slate-900 dark:text-slate-100">{show.name}</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
             {show.rating.average === null ? (
               'Немає рейтингу'
             ) : (
@@ -52,7 +52,7 @@ export function ShowCard({ show }: ShowCardProps) {
             {year && <span> · {year}</span>}
           </p>
           {show.genres.length > 0 && (
-            <p className="text-xs text-slate-500">{show.genres.join(', ')}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{show.genres.join(', ')}</p>
           )}
         </div>
       </a>
