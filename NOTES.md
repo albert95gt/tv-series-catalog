@@ -23,9 +23,82 @@
 - Підтвердити, що наявний файл NOTES.md залишиться на місці й не буде перезаписаний під час копіювання.
 - Через ці запитання в крок 2 плану додано деталі: перелік файлів для копіювання, перевірку перед копіюванням, копіювання без перезапису (`cp -Rn`), перевірку `git status` і видалення тимчасової папки.
 
+### Питання та відповіді
+
+1. Питання: Які 20 серіалів показувати? (TVmaze /shows?page=0 повертає до 250 серіалів, відсортованих за id.)
+   Відповідь: Топ-20 за рейтингом: один запит до /shows?page=0, сортування за rating.average, перші 20.
+2. Питання: Що має бути на картці серіалу?
+   Відповідь: Стандартний набір: постер, назва, рейтинг, жанри, рік прем'єри, посилання на серіал на TVmaze.
+3. Питання: Якою мовою писати видимий текст інтерфейсу (заголовок, текст завантаження, повідомлення про помилку)?
+   Відповідь: Українською.
+4. Питання: Яку мову і тести використати для проєкту Vite + React?
+   Відповідь: TypeScript + Vitest: шаблон react-ts і тести Vitest + Testing Library для станів завантаження, успіху (20 карток) і помилки.
+
 ### Plan
 
 #### Plan: TV series catalog (Feature 1)
+
+##### Context
+
+The repo has only `NOTES.md`. The goal is a catalog page with 20 TV show cards from the TVmaze API. Stack: Vite + React + Tailwind CSS. The page must show a loading indicator while the request runs and an error message when the request fails.
+
+Decisions from the questions:
+- Shows: top 20 by `rating.average` from one request to `https://api.tvmaze.com/shows?page=0`.
+- Card: poster, name, rating, genres, premiere year, link to the show on TVmaze.
+- UI text: Ukrainian.
+- Code: TypeScript + Vitest tests.
+
+API facts (from https://www.tvmaze.com/api): no API key; CORS enabled; up to 250 shows per page; rate limit 20 calls / 10 s; data is CC BY-SA 4.0, a link back to TVmaze is enough attribution.
+
+##### Steps
+
+###### 1. NOTES.md
+Add section `## Feature 1` with `### Prompt` (prompt verbatim), `### Plan changes` (Ukrainian list or `None`), `### Plan` (this plan, every heading three levels lower).
+
+###### 2. Scaffold
+- Run `npm create vite@latest` with template `react-ts` in a new temporary folder in the session scratchpad (outside the repo). Reason: the CLI asks interactive questions when the target folder is not empty (the repo has `NOTES.md` and `.git`).
+- Before copying, list the generated files and confirm that none is named `NOTES.md` or `.git`.
+- Copy to the repo root with `cp -Rn` (no-clobber: an existing file is never overwritten): `index.html`, `package.json`, `vite.config.ts`, `tsconfig*.json`, `eslint.config.js`, `.gitignore`, `public/`, `src/`. Do not copy the template `README.md`.
+- `NOTES.md` and `.git` stay unchanged by the copy. Check with `git status` that `NOTES.md` is not modified.
+- Delete the temporary folder after the copy.
+- The template `.gitignore` excludes `node_modules` and `dist`.
+- Remove the Vite demo content (counter, logos, `App.css`).
+
+###### 3. Tailwind CSS v4
+- Dev dependencies: `tailwindcss`, `@tailwindcss/vite`.
+- Add the plugin to `vite.config.ts`. `src/index.css` contains `@import "tailwindcss";`.
+
+###### 4. Code
+- `src/api/tvmaze.ts`
+  - `Show` type (only the used fields: `id`, `name`, `url`, `genres`, `premiered`, `rating.average`, `image`).
+  - `selectTopRated(shows, 20)`: drop shows without rating, sort by rating descending, take 20. Pure function.
+  - `fetchTopShows(signal)`: GET `/shows?page=0`; throw an error when `!res.ok`; return `selectTopRated(...)`.
+- `src/hooks/useTopShows.ts`: state `{ status: 'loading' | 'success' | 'error', shows, error }`. `AbortController` in `useEffect` so React StrictMode double-run does not set state twice or report an abort as an error.
+- `src/components/ShowCard.tsx`: poster `image.medium` (grey placeholder with text when `image` is null), name, rating ★, genres, year from `premiered`, link `url` with `target="_blank" rel="noopener noreferrer"`.
+- `src/components/LoadingIndicator.tsx`: spinner + text «Завантаження серіалів…», `role="status"`.
+- `src/components/ErrorMessage.tsx`: «Не вдалося завантажити серіали. Спробуйте оновити сторінку.», `role="alert"`.
+- `src/App.tsx`: heading «Каталог серіалів», responsive grid (1–5 columns), footer «Дані: TVmaze (CC BY-SA 4.0)» with a link to tvmaze.com.
+- `index.html`: `lang="uk"`, title «Каталог серіалів».
+
+###### 5. Tests (Vitest)
+- Dev dependencies: `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/jest-dom`.
+- `test` config in `vite.config.ts` (environment `jsdom`, setup file), script `"test": "vitest run"`.
+- `src/api/tvmaze.test.ts`: `selectTopRated` drops null ratings, sorts, limits to 20.
+- `src/App.test.tsx` with mocked `fetch`:
+  - loading indicator is visible before the response;
+  - 25 mock shows → exactly 20 cards;
+  - `fetch` rejects or returns 500 → error message is visible.
+
+##### Verification
+
+1. `npm run lint`, `npm run build`, `npm test`.
+2. Start `npm run dev` in the background. Open the page in Chrome with Claude in Chrome.
+3. Success: screenshot; count cards with a DOM query (expect 20); read console messages.
+4. Loading: reload and take a screenshot at once; check for `role="status"`. The extension may not be able to throttle the network. If not, I report this as not checked in the browser and give manual DevTools steps (Network → Slow 3G → reload).
+5. Error: the extension may not be able to block a request. If not, I report this as not checked in the browser and give manual steps (DevTools → Network → right click the request → Block request URL → reload). The unit tests cover both states.
+6. Report: what I checked, what I saw, what I did not check, and any console errors verbatim.
+
+No commit unless you ask.
 
 ### Code review
 
